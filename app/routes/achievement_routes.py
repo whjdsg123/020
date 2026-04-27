@@ -1,120 +1,162 @@
 from flask import Blueprint, request, jsonify
+from datetime import date, datetime
 from app import db
-from app.models import Alumni
-from app.services.alumni_service import AlumniService
+from app.services.achievement_service import AchievementService
 
-alumni_bp = Blueprint('alumni', __name__, url_prefix='/api/alumni')
+achievement_bp = Blueprint('achievement', __name__, url_prefix='/api/achievements')
 
-@alumni_bp.route('', methods=['GET'])
-def list_alumni():
-    name = request.args.get('name')
-    department = request.args.get('department')
-    graduation_year = request.args.get('graduation_year', type=int)
-    major = request.args.get('major')
+@achievement_bp.route('', methods=['GET'])
+def list_achievements():
+    alumni_id = request.args.get('alumni_id', type=int)
+    status = request.args.get('status')
+    achievement_type = request.args.get('achievement_type')
     page = request.args.get('page', 1, type=int)
     per_page = request.args.get('per_page', 20, type=int)
     
-    pagination = AlumniService.search_alumni(
-        name=name,
-        department=department,
-        graduation_year=graduation_year,
-        major=major,
+    pagination = AchievementService.get_all_achievements(
+        alumni_id=alumni_id,
+        status=status,
+        achievement_type=achievement_type,
         page=page,
         per_page=per_page
     )
     
     return jsonify({
-        'alumni': [a.to_dict() for a in pagination.items],
+        'achievements': [a.to_dict() for a in pagination.items],
         'total': pagination.total,
         'pages': pagination.pages,
         'current_page': page
     })
 
-@alumni_bp.route('/<int:alumni_id>', methods=['GET'])
-def get_alumni(alumni_id):
-    alumni = AlumniService.get_alumni_by_id(alumni_id)
-    if not alumni:
-        return jsonify({'error': '校友不存在'}), 404
-    return jsonify(alumni.to_dict())
+@achievement_bp.route('/pending', methods=['GET'])
+def list_pending():
+    page = request.args.get('page', 1, type=int)
+    per_page = request.args.get('per_page', 20, type=int)
+    
+    pagination = AchievementService.get_pending_achievements(
+        page=page,
+        per_page=per_page
+    )
+    
+    return jsonify({
+        'achievements': [a.to_dict() for a in pagination.items],
+        'total': pagination.total,
+        'pages': pagination.pages,
+        'current_page': page
+    })
 
-@alumni_bp.route('', methods=['POST'])
-def create_alumni():
+@achievement_bp.route('/<int:achievement_id>', methods=['GET'])
+def get_achievement(achievement_id):
+    achievement = AchievementService.get_achievement_by_id(achievement_id)
+    if not achievement:
+        return jsonify({'error': '成果记录不存在'}), 404
+    return jsonify(achievement.to_dict())
+
+@achievement_bp.route('', methods=['POST'])
+def submit_achievement():
     data = request.get_json()
     
-    required_fields = ['user_id', 'student_id', 'name', 'department', 'enrollment_year', 'graduation_year']
+    required_fields = ['alumni_id', 'title', 'achievement_type']
     for field in required_fields:
         if field not in data:
             return jsonify({'error': f'缺少必填字段: {field}'}), 400
     
     try:
-        alumni = AlumniService.create_alumni(
-            user_id=data['user_id'],
-            student_id=data['student_id'],
-            name=data['name'],
-            department=data['department'],
-            enrollment_year=data['enrollment_year'],
-            graduation_year=data['graduation_year'],
-            gender=data.get('gender'),
-            birth_date=data.get('birth_date'),
-            phone=data.get('phone'),
-            email_verified=data.get('email_verified'),
-            current_address=data.get('current_address'),
-            permanent_address=data.get('permanent_address'),
-            major=data.get('major'),
-            class_name=data.get('class_name'),
-            degree=data.get('degree'),
-            current_company=data.get('current_company'),
-            current_position=data.get('current_position'),
-            industry=data.get('industry'),
-            work_city=data.get('work_city')
+        award_date = None
+        if data.get('award_date'):
+            award_date = date.fromisoformat(data['award_date'])
+        
+        achievement = AchievementService.submit_achievement(
+            alumni_id=data['alumni_id'],
+            title=data['title'],
+            achievement_type=data['achievement_type'],
+            description=data.get('description'),
+            award_date=award_date,
+            awarding_organization=data.get('awarding_organization'),
+            certificate_number=data.get('certificate_number'),
+            patent_number=data.get('patent_number')
         )
-        return jsonify(alumni.to_dict()), 201
+        return jsonify(achievement.to_dict()), 201
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
 
-@alumni_bp.route('/<int:alumni_id>', methods=['PUT'])
-def update_alumni(alumni_id):
+@achievement_bp.route('/<int:achievement_id>', methods=['PUT'])
+def update_achievement(achievement_id):
     data = request.get_json()
     
     try:
-        alumni = AlumniService.update_alumni(alumni_id, **data)
-        return jsonify(alumni.to_dict())
-    except ValueError as e:
-        return jsonify({'error': str(e)}), 404
-
-@alumni_bp.route('/<int:alumni_id>/contact', methods=['PUT'])
-def update_contact(alumni_id):
-    data = request.get_json()
-    
-    try:
-        alumni = AlumniService.update_contact_info(
-            alumni_id,
-            phone=data.get('phone'),
-            email_verified=data.get('email_verified'),
-            current_address=data.get('current_address')
+        achievement = AchievementService.update_achievement(
+            achievement_id,
+            **data
         )
-        return jsonify(alumni.to_dict())
+        return jsonify(achievement.to_dict())
     except ValueError as e:
         return jsonify({'error': str(e)}), 404
 
-@alumni_bp.route('/statistics', methods=['GET'])
+@achievement_bp.route('/<int:achievement_id>/verify', methods=['POST'])
+def verify_achievement(achievement_id):
+    data = request.get_json() or {}
+    
+    is_approved = data.get('is_approved', False)
+    reviewer_name = data.get('reviewer_name')
+    review_comments = data.get('review_comments')
+    
+    if not reviewer_name:
+        return jsonify({'error': '缺少审核人姓名'}), 400
+    
+    try:
+        achievement = AchievementService.verify_achievement(
+            achievement_id,
+            reviewer_name=reviewer_name,
+            is_approved=is_approved,
+            review_comments=review_comments
+        )
+        return jsonify(achievement.to_dict())
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 404
+
+@achievement_bp.route('/check-duplicates', methods=['POST'])
+def batch_check_duplicates():
+    data = request.get_json() or {}
+    achievement_ids = data.get('achievement_ids')
+    
+    try:
+        results = AchievementService.batch_check_duplicates(achievement_ids)
+        return jsonify({'results': results})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
+
+@achievement_bp.route('/types', methods=['GET'])
+def get_types():
+    types = AchievementService.get_achievement_types()
+    return jsonify({'types': types})
+
+@achievement_bp.route('/statistics', methods=['GET'])
 def get_statistics():
-    stats = AlumniService.get_alumni_statistics()
+    stats = AchievementService.get_statistics()
     return jsonify(stats)
 
-@alumni_bp.route('/graduation-years', methods=['GET'])
-def get_graduation_years():
-    years = AlumniService.get_graduation_years()
-    return jsonify({'years': years})
+@achievement_bp.route('/duplicate-groups', methods=['GET'])
+def get_duplicate_groups():
+    groups = AchievementService.get_duplicate_groups()
+    return jsonify({'groups': groups})
 
-@alumni_bp.route('/departments', methods=['GET'])
-def get_departments():
-    departments = AlumniService.get_departments()
-    return jsonify({'departments': departments})
-
-@alumni_bp.route('/student/<student_id>', methods=['GET'])
-def get_by_student_id(student_id):
-    alumni = AlumniService.get_alumni_by_student_id(student_id)
-    if not alumni:
-        return jsonify({'error': '校友不存在'}), 404
-    return jsonify(alumni.to_dict())
+@achievement_bp.route('/alumni/<int:alumni_id>', methods=['GET'])
+def get_alumni_achievements(alumni_id):
+    status = request.args.get('status')
+    page = request.args.get('page', 1, type=int)
+    per_page = request.args.get('per_page', 20, type=int)
+    
+    pagination = AchievementService.get_achievements_by_alumni(
+        alumni_id=alumni_id,
+        status=status,
+        page=page,
+        per_page=per_page
+    )
+    
+    return jsonify({
+        'achievements': [a.to_dict() for a in pagination.items],
+        'total': pagination.total,
+        'pages': pagination.pages,
+        'current_page': page
+    })
